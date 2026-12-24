@@ -12,6 +12,12 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import {
+  ANIMATION_OPTIONS,
+  hasActiveAnimation,
+  type AnimationId,
+  type AnimationSettings,
+} from "@/engine/asciiAnimations";
 import { formatTimecode } from "@/engine/mediaLoader";
 import { CHARACTER_PRESETS, DEFAULT_SETTINGS, STUDIO_PRESETS } from "@/engine/presets";
 import type { AudioAsset, AudioClip } from "@/engine/timelineTypes";
@@ -24,6 +30,9 @@ interface ControlPanelProps {
   hasVideo: boolean;
   videoAudioVolume: number;
   videoAudioMuted: boolean;
+  animation: AnimationSettings;
+  onAnimationChange: (patch: Partial<AnimationSettings>) => void;
+  onPreviewAnimation: () => void;
   audioAssets: AudioAsset[];
   audioClips: AudioClip[];
   hasExtractedVideoAudio: boolean;
@@ -46,7 +55,7 @@ interface ControlPanelProps {
 type SectionKey = "presets" | "music" | "characters" | "image" | "framing" | "color";
 
 const SECTION_TABS: Array<{ id: SectionKey; label: string; shortLabel: string }> = [
-  { id: "color", label: "Color", shortLabel: "Color" },
+  { id: "color", label: "Basic", shortLabel: "Basic" },
   { id: "music", label: "Music", shortLabel: "Music" },
   { id: "characters", label: "Characters", shortLabel: "Chars" },
   { id: "image", label: "Tone & Image", shortLabel: "Image" },
@@ -60,6 +69,9 @@ export default function ControlPanel({
   hasVideo,
   videoAudioVolume,
   videoAudioMuted,
+  animation,
+  onAnimationChange,
+  onPreviewAnimation,
   audioAssets,
   audioClips,
   hasExtractedVideoAudio,
@@ -78,7 +90,7 @@ export default function ControlPanel({
   isMobile = false,
   viewMode,
 }: ControlPanelProps) {
-  const [mobileTab, setMobileTab] = useState<SectionKey>("characters");
+  const [mobileTab, setMobileTab] = useState<SectionKey>("color");
   const prevViewModeRef = useRef<ViewMode | undefined>(viewMode);
 
   // On mobile, automatically select the Music tab whenever the user enters Edit view
@@ -634,37 +646,99 @@ export default function ControlPanel({
         />
       )}
 
-      <div>
-        <span className="block text-[10px] tracking-[0.04em] uppercase text-[#6c6c77] mb-1.5">
-          Quick tones
-        </span>
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {[
-            { fg: "#ececef", bg: "#0c0c0d", label: "Graphite" },
-            { fg: "#d99b43", bg: "#0d0b08", label: "Amber" },
-            { fg: "#75c98c", bg: "#080d09", label: "Phosphor" },
-            { fg: "#d6e2ec", bg: "#0c1116", label: "Slate" },
-            { fg: "#181715", bg: "#ebe6dc", label: "Paper" },
-            { fg: "#0e0e0f", bg: "#f4f4f6", label: "Proof" },
-          ].map((sw) => (
+      {/* Animation Section (Intro & Outro) */}
+      <div className="pt-3.5 border-t border-[#232328] space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium tracking-[0.06em] uppercase text-[#a6a6b0]">
+            Animation
+          </span>
+          {hasActiveAnimation(animation) && (
             <button
-              key={sw.label}
               type="button"
-              onClick={() =>
-                onChange({
-                  foregroundColor: sw.fg,
-                  backgroundColor: sw.bg,
-                  ...(settings.colorMode === "color" ? {} : { colorMode: "monochrome" }),
-                })
-              }
-              title={sw.label}
-              aria-label={`Apply ${sw.label} color palette`}
-              className="w-7 h-7 rounded-[2px] border border-[#34343b] hover:border-[#ececef] flex items-center justify-center font-mono text-[11px] font-medium transition-colors"
-              style={{ backgroundColor: sw.bg, color: sw.fg }}
+              onClick={onPreviewAnimation}
+              className="h-6 px-2 text-[10px] font-mono text-[#d48f38] hover:bg-[#212126] border border-[#4f3a1c] rounded-[2px] transition-colors"
             >
-              A
+              Preview
             </button>
-          ))}
+          )}
+        </div>
+
+        <div className="space-y-2.5">
+          <div>
+            <label
+              htmlFor={isMobile ? "anim-intro-m" : "anim-intro-d"}
+              className="block text-[11px] tracking-[0.02em] text-[#b4b4bd] mb-1"
+            >
+              Intro
+            </label>
+            <select
+              id={isMobile ? "anim-intro-m" : "anim-intro-d"}
+              value={animation.intro}
+              onChange={(e) => onAnimationChange({ intro: e.target.value as AnimationId })}
+              className="w-full h-9 px-2.5 text-[12px] bg-[#1a1a1e] text-[#ececef] border border-[#2c2c33] rounded-[2px] focus:outline-none focus:border-[#d48f38]"
+            >
+              {ANIMATION_OPTIONS.map((opt, idx) => (
+                <option key={opt.id} value={opt.id}>
+                  {idx}. {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {animation.intro !== "none" && (
+            <RangeControl
+              label="Intro duration"
+              value={animation.introDuration}
+              min={0.5}
+              max={4.0}
+              step={0.1}
+              formatValue={(v) => `${v.toFixed(1)}s`}
+              defaultValue={1.8}
+              onChange={(introDuration) => onAnimationChange({ introDuration })}
+            />
+          )}
+
+          <div>
+            <label
+              htmlFor={isMobile ? "anim-outro-m" : "anim-outro-d"}
+              className="block text-[11px] tracking-[0.02em] text-[#b4b4bd] mb-1"
+            >
+              Outro
+            </label>
+            <select
+              id={isMobile ? "anim-outro-m" : "anim-outro-d"}
+              value={animation.outro}
+              onChange={(e) => onAnimationChange({ outro: e.target.value as AnimationId })}
+              className="w-full h-9 px-2.5 text-[12px] bg-[#1a1a1e] text-[#ececef] border border-[#2c2c33] rounded-[2px] focus:outline-none focus:border-[#d48f38]"
+            >
+              {ANIMATION_OPTIONS.map((opt, idx) => (
+                <option key={opt.id} value={opt.id}>
+                  {idx}. {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {animation.outro !== "none" && (
+            <RangeControl
+              label="Outro duration"
+              value={animation.outroDuration}
+              min={0.5}
+              max={4.0}
+              step={0.1}
+              formatValue={(v) => `${v.toFixed(1)}s`}
+              defaultValue={1.5}
+              onChange={(outroDuration) => onAnimationChange({ outroDuration })}
+            />
+          )}
+
+          {hasActiveAnimation(animation) && (
+            <p className="text-[10px] leading-relaxed font-mono text-[#d48f38]/90">
+              {hasVideo
+                ? "Plays inside video duration — audio stays synced and preserved."
+                : "Image can now be exported as a local video from Export → Video."}
+            </p>
+          )}
         </div>
       </div>
     </div>
@@ -765,7 +839,7 @@ export default function ControlPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto overscroll-contain">
-        {renderSection("color", "Color", renderColor())}
+        {renderSection("color", "Basic", renderColor())}
         {renderSection("music", "Music", renderMusic())}
         {renderSection("characters", "Characters", renderCharacters())}
         {renderSection("image", "Image & Tone", renderImage())}

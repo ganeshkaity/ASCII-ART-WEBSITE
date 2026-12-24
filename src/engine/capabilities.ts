@@ -194,6 +194,105 @@ export function detectBrowserCapabilities(forceRefresh = false): BrowserCapabili
   return cachedCapabilities;
 }
 
+export interface FormatCheckResult {
+  exportable: boolean;
+  reason: string;
+  supportsAudio: boolean;
+}
+
+/**
+ * Performs a real pre-flight check on a VideoExportFormat before the user clicks Export:
+ * verifies MediaRecorder.isTypeSupported() AND attempts a dry-run MediaRecorder constructor
+ * on a tiny 16x16 canvas stream (immediately disposed) to catch false positives.
+ */
+export function checkVideoFormatExportable(
+  format: VideoExportFormat | null,
+  preserveAudio: boolean
+): FormatCheckResult {
+  if (typeof window === "undefined") {
+    return { exportable: false, reason: "Export requires a browser environment.", supportsAudio: false };
+  }
+  if (!format) {
+    return { exportable: false, reason: "No export format selected.", supportsAudio: false };
+  }
+  if (typeof MediaRecorder === "undefined") {
+    return {
+      exportable: false,
+      reason: "MediaRecorder API is not supported in this browser.",
+      supportsAudio: false,
+    };
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 16;
+  if (typeof canvas.captureStream !== "function") {
+    return {
+      exportable: false,
+      reason: "canvas.captureStream() is not supported in this browser.",
+      supportsAudio: false,
+    };
+  }
+
+  if (format.mimeType) {
+    try {
+      if (
+        typeof MediaRecorder.isTypeSupported === "function" &&
+        !MediaRecorder.isTypeSupported(format.mimeType)
+      ) {
+        return {
+          exportable: false,
+          reason: `${format.label} is not supported by this browser.`,
+          supportsAudio: format.supportsAudio,
+        };
+      }
+    } catch {
+      return {
+        exportable: false,
+        reason: `${format.label} could not be validated by this browser.`,
+        supportsAudio: format.supportsAudio,
+      };
+    }
+  }
+
+  // Dry-run MediaRecorder construction on a tiny temporary stream to catch codec rejections
+  let stream: MediaStream | null = null;
+  try {
+    stream = canvas.captureStream(15);
+    const opts: MediaRecorderOptions = format.mimeType ? { mimeType: format.mimeType } : {};
+    const probe = new MediaRecorder(stream, opts);
+    void probe.state;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "Unsupported codec";
+    return {
+      exportable: false,
+      reason: `${format.label} cannot be initialized for export (${detail}).`,
+      supportsAudio: format.supportsAudio,
+    };
+  } finally {
+    stream?.getTracks().forEach((t) => t.stop());
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+
+  if (preserveAudio && !format.supportsAudio) {
+    return {
+      exportable: false,
+      reason: `${format.label} is video-only. Uncheck "Preserve audio tracks" or choose a format with audio support.`,
+      supportsAudio: false,
+    };
+  }
+
+  return {
+    exportable: true,
+    reason:
+      preserveAudio && format.supportsAudio
+        ? `${format.label} verified — ready to export locally with audio.`
+        : `${format.label} verified — ready to export locally (video only).`,
+    supportsAudio: format.supportsAudio,
+  };
+}
+
 export function isLowPowerDevice(): boolean {
   if (typeof navigator === "undefined") return false;
   const cores = navigator.hardwareConcurrency ?? 4;

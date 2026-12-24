@@ -1,4 +1,9 @@
 import {
+  applyAsciiAnimation,
+  applyTimelineAnimation,
+  type AnimationSettings,
+} from "./asciiAnimations";
+import {
   AsciiBufferPool,
   computeCropRect,
   computeGridDimensions,
@@ -329,7 +334,33 @@ export async function exportAsciiVideoLocally(
     exportCanvas.width = outW;
     exportCanvas.height = outH;
 
-    // Render initial frame before starting MediaRecorder
+    // Draw helper applying inline timeline animation (inside natural video duration, audio intact)
+    const drawFrameWithOverlays = (frameToDraw: AsciiFrameData, timeSec: number) => {
+      const animated = applyTimelineAnimation(
+        frameToDraw,
+        options.animation,
+        timeSec - startTime,
+        exportDuration
+      );
+      renderAsciiToCanvas2D(exportCanvas, animated, {
+        targetWidth: outW,
+        targetHeight: outH,
+        charAspect: options.charAspect,
+        transparentBackground: false,
+        devicePixelRatio: 1,
+      });
+
+      const outCtx = exportCanvas.getContext("2d");
+      if (outCtx) {
+        if (options.textClips && options.textClips.length > 0) {
+          renderTextOverlaysOnCanvas(outCtx, outW, outH, options.textClips, timeSec, null);
+        }
+        if (options.includeWatermark !== false) {
+          renderWatermarkOnCanvas(outCtx, outW, outH);
+        }
+      }
+    };
+
     const renderCurrentFrame = () => {
       if (!sampleCtx) return;
       const crop = computeCropRect(
@@ -356,24 +387,7 @@ export async function exportAsciiVideoLocally(
       sampleCtx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, cols, rows);
       const imgData = sampleCtx.getImageData(0, 0, cols, rows);
       const frame = convertPixelsToAscii(imgData.data, cols, rows, options.settings, pool);
-      renderAsciiToCanvas2D(exportCanvas, frame, {
-        targetWidth: outW,
-        targetHeight: outH,
-        charAspect: options.charAspect,
-        transparentBackground: false,
-        devicePixelRatio: 1,
-      });
-
-      // Composite active text overlays matching preview 1:1
-      const outCtx = exportCanvas.getContext("2d");
-      if (outCtx) {
-        if (options.textClips && options.textClips.length > 0) {
-          renderTextOverlaysOnCanvas(outCtx, outW, outH, options.textClips, video.currentTime, null);
-        }
-        if (options.includeWatermark !== false) {
-          renderWatermarkOnCanvas(outCtx, outW, outH);
-        }
-      }
+      drawFrameWithOverlays(frame, video.currentTime);
     };
 
     renderCurrentFrame();
@@ -549,7 +563,7 @@ export async function exportAsciiVideoLocally(
       message: "Encoding ASCII video locally…",
     });
 
-    // Start real-time playback synchronized with recorder
+    // Start real-time playback synchronized with recorder (animations apply inline at exact video timestamps)
     await video.play();
 
     await new Promise<void>((resolve, reject) => {
@@ -627,6 +641,8 @@ export async function exportAsciiVideoLocally(
       }
     });
 
+    video.pause();
+
     onProgress({
       stage: "finalizing",
       percent: 98,
@@ -636,7 +652,6 @@ export async function exportAsciiVideoLocally(
       message: "Finalizing local video file…",
     });
 
-    video.pause();
     if (recorder.state !== "inactive") {
       recorder.stop();
     }
@@ -673,5 +688,169 @@ export async function exportAsciiVideoLocally(
     };
   } finally {
     cleanup();
+  }
+}
+
+/**
+ * Exports a still ASCII image with selected Intro / Hold / Outro animation locally to a video file.
+ */
+export async function exportAnimatedImageAsVideoLocally(
+  baseFrame: AsciiFrameData,
+  sourceFilename: string,
+  options: {
+    format: VideoExportOptions["format"];
+    targetWidth: number;
+    targetHeight: number;
+    fps: number;
+    bitrateBps: number;
+    charAspect: number;
+    animation: AnimationSettings;
+    includeWatermark: boolean;
+  },
+  signal: AbortSignal,
+  onProgress: (progress: ExportProgress) => void
+): Promise<VideoExportResult> {
+  const startWall = performance.now();
+  if (typeof MediaRecorder === "undefined") {
+    throw new Error("This browser does not support local video recording (MediaRecorder API).");
+  }
+
+  const outW = Math.max(16, Math.round(options.targetWidth / 2) * 2);
+  const outH = Math.max(16, Math.round(options.targetHeight / 2) * 2);
+  const exportCanvas = document.createElement("canvas");
+  exportCanvas.width = outW;
+  exportCanvas.height = outH;
+
+  if (typeof exportCanvas.captureStream !== "function") {
+    throw new Error("This browser does not support canvas.captureStream() for video export.");
+  }
+
+  const drawFrame = (f: AsciiFrameData) => {
+    renderAsciiToCanvas2D(exportCanvas, f, {
+      targetWidth: outW,
+      targetHeight: outH,
+      charAspect: options.charAspect,
+      transparentBackground: false,
+      devicePixelRatio: 1,
+    });
+    if (options.includeWatermark) {
+      const ctx = exportCanvas.getContext("2d");
+      if (ctx) renderWatermarkOnCanvas(ctx, outW, outH);
+    }
+  };
+
+  const introSec = options.animation.intro !== "none" ? options.animation.introDuration : 0;
+  const holdSec = options.animation.holdDuration;
+  const outroSec = options.animation.outro !== "none" ? options.animation.outroDuration : 0;
+  const totalSec = Math.max(0.5, introSec + holdSec + outroSec);
+
+  const initialFrame =
+    options.animation.intro !== "none"
+      ? applyAsciiAnimation(baseFrame, options.animation.intro, 0, 0)
+      : baseFrame;
+  drawFrame(initialFrame);
+
+  const stream = exportCanvas.captureStream(options.fps);
+  const recorderOptions: MediaRecorderOptions = { videoBitsPerSecond: options.bitrateBps };
+  if (options.format.mimeType) recorderOptions.mimeType = options.format.mimeType;
+
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(stream, recorderOptions);
+  } catch {
+    recorder = new MediaRecorder(stream);
+  }
+
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) chunks.push(e.data);
+  };
+  const stopped = new Promise<void>((resolve) => {
+    recorder.onstop = () => resolve();
+  });
+
+  recorder.start(200);
+  let framesProcessed = 0;
+  const intervalMs = 1000 / Math.max(10, options.fps);
+  const encodeStart = performance.now();
+
+  try {
+    while (true) {
+      if (signal.aborted) throw new DOMException("Export cancelled", "AbortError");
+      const elapsedSec = (performance.now() - encodeStart) / 1000;
+      if (elapsedSec >= totalSec) break;
+
+      let frameToDraw: AsciiFrameData;
+      let stageLabel = "Holding ASCII frame";
+      if (elapsedSec < introSec && options.animation.intro !== "none") {
+        const t = Math.min(1, elapsedSec / introSec);
+        frameToDraw = applyAsciiAnimation(baseFrame, options.animation.intro, t, elapsedSec);
+        stageLabel = "Encoding intro animation";
+      } else if (elapsedSec < introSec + holdSec) {
+        frameToDraw = baseFrame;
+      } else if (options.animation.outro !== "none") {
+        const t = Math.min(1, (elapsedSec - introSec - holdSec) / Math.max(0.05, outroSec));
+        frameToDraw = applyAsciiAnimation(baseFrame, options.animation.outro, 1 - t, elapsedSec);
+        stageLabel = "Encoding outro animation";
+      } else {
+        frameToDraw = baseFrame;
+      }
+
+      drawFrame(frameToDraw);
+      framesProcessed += 1;
+      const pct = Math.min(96, Math.round((elapsedSec / totalSec) * 96));
+      onProgress({
+        stage: "encoding",
+        percent: pct,
+        elapsedMs: performance.now() - startWall,
+        estimatedRemainingMs: Math.max(0, (totalSec - elapsedSec) * 1000),
+        framesProcessed,
+        message: `${stageLabel} (${pct}%)`,
+      });
+
+      await new Promise((r) => window.setTimeout(r, intervalMs));
+    }
+
+    onProgress({
+      stage: "finalizing",
+      percent: 98,
+      elapsedMs: performance.now() - startWall,
+      estimatedRemainingMs: 300,
+      framesProcessed,
+      message: "Finalizing local video file…",
+    });
+
+    recorder.stop();
+    await stopped;
+
+    const mimeType = recorder.mimeType || options.format.mimeType || "video/webm";
+    const blob = new Blob(chunks, { type: mimeType });
+    if (blob.size === 0) {
+      throw new Error("Encoded video file is empty. Try selecting WebM format.");
+    }
+    const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+    const filename = `${sanitizeFilename(sourceFilename)}-animated-ascii.${ext}`;
+
+    onProgress({
+      stage: "done",
+      percent: 100,
+      elapsedMs: performance.now() - startWall,
+      estimatedRemainingMs: 0,
+      framesProcessed,
+      message: `Export complete (${filename})`,
+    });
+
+    return { blob, filename, mimeType, hasAudio: false };
+  } finally {
+    if (recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        // Ignore
+      }
+    }
+    stream.getTracks().forEach((t) => t.stop());
+    exportCanvas.width = 0;
+    exportCanvas.height = 0;
   }
 }

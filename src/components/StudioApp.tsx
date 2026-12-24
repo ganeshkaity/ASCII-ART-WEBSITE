@@ -3,6 +3,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import {
+  applyAsciiAnimation,
+  applyTimelineAnimation,
+  DEFAULT_ANIMATION_SETTINGS,
+  hasActiveAnimation,
+  type AnimationSettings,
+} from "@/engine/asciiAnimations";
+import {
   computeCropRect,
   computeGridDimensions,
   DEFAULT_CHAR_ASPECT,
@@ -118,6 +125,8 @@ export default function StudioApp() {
   const [showSegmentControls, setShowSegmentControls] = useState(false);
   const [splitRevealKey, setSplitRevealKey] = useState(0);
   const [includeWatermark, setIncludeWatermark] = useState(true);
+  const [animation, setAnimation] = useState<AnimationSettings>(DEFAULT_ANIMATION_SETTINGS);
+  const animPreviewRafRef = useRef<number>(0);
 
   // Multi-track timeline state (100% local audio & text overlays)
   const [audioAssets, setAudioAssets] = useState<AudioAsset[]>([]);
@@ -141,6 +150,7 @@ export default function StudioApp() {
   const textClipsRef = useRef<TextOverlayClip[]>(textClips);
   const videoAudioVolRef = useRef<number>(videoAudioVolume);
   const isMutedRef = useRef<boolean>(isMuted);
+  const animationRef = useRef<AnimationSettings>(animation);
   const lastFrameRef = useRef<AsciiFrameData | null>(null);
   const currentMediaUrlRef = useRef<string | null>(null);
 
@@ -162,6 +172,15 @@ export default function StudioApp() {
   const droppedFramesRef = useRef<number>(0);
   const imageLoadGenRef = useRef<number>(0);
   const dragDepthRef = useRef<number>(0);
+  const autoPlayOnLoadRef = useRef<boolean>(false);
+
+  // Stop any active animation preview loop
+  const stopAnimationPreview = useCallback(() => {
+    if (animPreviewRafRef.current) {
+      cancelAnimationFrame(animPreviewRafRef.current);
+      animPreviewRafRef.current = 0;
+    }
+  }, []);
 
   // Keep latest values synced into refs for external video/worker callbacks
   useEffect(() => {
@@ -176,6 +195,7 @@ export default function StudioApp() {
     textClipsRef.current = textClips;
     videoAudioVolRef.current = videoAudioVolume;
     isMutedRef.current = isMuted;
+    animationRef.current = animation;
   }, [
     settings,
     qualityMode,
@@ -188,6 +208,7 @@ export default function StudioApp() {
     textClips,
     videoAudioVolume,
     isMuted,
+    animation,
   ]);
 
   // Hydrate capabilities, preferences, fonts, and worker on mount
@@ -328,6 +349,109 @@ export default function StudioApp() {
     [resolveBackend]
   );
 
+  // Plays live animation preview directly on canvas:
+  // - "intro": plays ONLY the intro animation (0 -> 1)
+  // - "outro": plays ONLY the outro animation (1 -> 0), then settles back to crisp ASCII
+  // - "both": plays full Intro -> Hold -> Outro sequence
+  const playAnimationPreview = useCallback(
+    (onlyPhase: "intro" | "outro" | "both" = "both") => {
+      const base = lastFrameRef.current;
+      if (!base) return;
+      stopAnimationPreview();
+
+      const introId = onlyPhase === "outro" ? "none" : animation.intro;
+      const outroId = onlyPhase === "intro" ? "none" : animation.outro;
+      if (introId === "none" && outroId === "none") {
+        paintFrame(base);
+        return;
+      }
+
+      if (viewModeRef.current === "split") {
+        setViewMode("ascii");
+      }
+
+      const introSec = introId !== "none" ? animation.introDuration : 0;
+      const holdSec =
+        onlyPhase === "both" && introId !== "none" && outroId !== "none"
+          ? mediaRef.current?.kind === "image"
+            ? animation.holdDuration
+            : 0.8
+          : 0;
+      const outroSec = outroId !== "none" ? animation.outroDuration : 0;
+      const totalSec = introSec + holdSec + outroSec;
+      const t0 = performance.now();
+
+      const tick = () => {
+        const elapsedSec = (performance.now() - t0) / 1000;
+        const curBase = lastFrameRef.current ?? base;
+        if (elapsedSec >= totalSec) {
+          paintFrame(curBase);
+          animPreviewRafRef.current = 0;
+          return;
+        }
+
+        if (elapsedSec < introSec && introId !== "none") {
+          const p = Math.min(1, elapsedSec / Math.max(0.05, introSec));
+          paintFrame(applyAsciiAnimation(curBase, introId, p, elapsedSec));
+        } else if (elapsedSec < introSec + holdSec) {
+          paintFrame(curBase);
+        } else if (outroId !== "none") {
+          const p = Math.min(1, (elapsedSec - introSec - holdSec) / Math.max(0.05, outroSec));
+          paintFrame(applyAsciiAnimation(curBase, outroId, 1 - p, elapsedSec));
+        }
+
+        animPreviewRafRef.current = requestAnimationFrame(tick);
+      };
+
+      animPreviewRafRef.current = requestAnimationFrame(tick);
+    },
+    [animation, paintFrame, stopAnimationPreview]
+  );
+
+  const handleAnimationChange = useCallback(
+    (patch: Partial<AnimationSettings>) => {
+      const next = { ...animation, ...patch };
+      setAnimation(next);
+      // Switch out of split view so the full ASCII animation is visible
+      if (hasActiveAnimation(next) && viewModeRef.current === "split") {
+        setViewMode("ascii");
+      }
+    },
+    [animation]
+  );
+
+  // Auto-preview ONLY the specific animation phase (intro OR outro) that the user just changed
+  const prevAnimRef = useRef<{ intro: string; outro: string }>({
+    intro: animation.intro,
+    outro: animation.outro,
+  });
+  useEffect(() => {
+    const prev = prevAnimRef.current;
+    const introChanged = animation.intro !== prev.intro;
+    const outroChanged = animation.outro !== prev.outro;
+    prevAnimRef.current = { intro: animation.intro, outro: animation.outro };
+
+    if (!introChanged && !outroChanged) return;
+    if (!media || !lastFrameRef.current) return;
+
+    // For live playing videos, the playback loop applies animations at exact timestamps
+    if (media.kind === "video") {
+      const vid = sourceVideoRef.current;
+      if (vid && !vid.paused) return;
+    }
+
+    if (outroChanged && animation.outro !== "none") {
+      playAnimationPreview("outro");
+    } else if (introChanged && animation.intro !== "none") {
+      playAnimationPreview("intro");
+    } else {
+      stopAnimationPreview();
+      paintFrame(lastFrameRef.current);
+    }
+
+    return () => stopAnimationPreview();
+  }, [animation.intro, animation.outro, media, playAnimationPreview, stopAnimationPreview, paintFrame]);
+
   const renderSourceFrameRef = useRef<(isVideoTick?: boolean) => Promise<void>>(async () => {});
 
   // Core frame sampling & conversion routine (shared by both Image and Video)
@@ -407,7 +531,22 @@ export default function StudioApp() {
         if (!frame) return;
 
         lastFrameRef.current = frame;
-        const { backend, renderMs } = paintFrame(frame);
+
+        // Apply inline timeline Intro/Outro animation directly on live video frames
+        let frameToPaint = frame;
+        if (currentMedia.kind === "video") {
+          const vid = sourceVideoRef.current;
+          if (vid && vid.duration > 0) {
+            frameToPaint = applyTimelineAnimation(
+              frame,
+              animationRef.current,
+              vid.currentTime,
+              vid.duration
+            );
+          }
+        }
+
+        const { backend, renderMs } = paintFrame(frameToPaint);
         setActiveBackend((prev) => (prev === backend ? prev : backend));
 
         // Adaptive video quality scaling based on smoothed frame processing cost
@@ -547,6 +686,12 @@ export default function StudioApp() {
       }
       if (video.readyState >= 2) {
         void renderSourceFrame(false);
+        if (autoPlayOnLoadRef.current) {
+          autoPlayOnLoadRef.current = false;
+          video.play().catch(() => {
+            // Autoplay with audio may be blocked by mobile browser policy; user can tap Play
+          });
+        }
       }
     };
 
@@ -667,6 +812,7 @@ export default function StudioApp() {
     setAudioClips([]);
     setTextClips([]);
     setSelectedClip(null);
+    stopAnimationPreview();
     lastFrameRef.current = null;
     setIsPlaying(false);
     setCurrentTime(0);
@@ -689,7 +835,7 @@ export default function StudioApp() {
       ctx?.clearRect(0, 0, c2d.width, c2d.height);
     }
     setMedia(null);
-  }, []);
+  }, [stopAnimationPreview]);
 
   // Load new local file
   const handleFile = useCallback(
@@ -712,12 +858,21 @@ export default function StudioApp() {
         setMode(loaded.kind);
         setMedia(loaded);
         if (loaded.kind === "video") {
-          setViewMode("split");
-          setSplitRevealKey((k) => k + 1);
+          const isMobileViewport =
+            typeof window !== "undefined" && window.innerWidth < 1024;
+          if (isMobileViewport) {
+            setViewMode("ascii");
+            autoPlayOnLoadRef.current = true;
+          } else {
+            setViewMode("split");
+            setSplitRevealKey((k) => k + 1);
+            autoPlayOnLoadRef.current = true;
+          }
           setDuration(loaded.duration ?? 0);
           setSegmentStart(0);
           setSegmentEnd(loaded.duration ?? 0);
         } else {
+          autoPlayOnLoadRef.current = false;
           setViewMode("ascii");
         }
 
@@ -1128,6 +1283,25 @@ export default function StudioApp() {
     setExportOpen(true);
   }, []);
 
+  // Keep ?export=true in URL while the Export modal is open and remove it when closed
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const url = new URL(window.location.href);
+      if (exportOpen) {
+        if (url.searchParams.get("export") !== "true") {
+          url.searchParams.set("export", "true");
+          window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+        }
+      } else if (url.searchParams.has("export")) {
+        url.searchParams.delete("export");
+        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      }
+    } catch {
+      // Ignore history errors in restricted sandboxes
+    }
+  }, [exportOpen]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1364,6 +1538,9 @@ export default function StudioApp() {
               hasVideo={media.kind === "video"}
               videoAudioVolume={videoAudioVolume}
               videoAudioMuted={isMuted}
+              animation={animation}
+              onAnimationChange={handleAnimationChange}
+              onPreviewAnimation={() => playAnimationPreview("both")}
               audioAssets={audioAssets}
               audioClips={audioClips}
               hasExtractedVideoAudio={audioClips.some((c) => c.isFromVideo)}
@@ -1397,6 +1574,9 @@ export default function StudioApp() {
               hasVideo={media.kind === "video"}
               videoAudioVolume={videoAudioVolume}
               videoAudioMuted={isMuted}
+              animation={animation}
+              onAnimationChange={handleAnimationChange}
+              onPreviewAnimation={() => playAnimationPreview("both")}
               audioAssets={audioAssets}
               audioClips={audioClips}
               hasExtractedVideoAudio={audioClips.some((c) => c.isFromVideo)}
@@ -1484,6 +1664,7 @@ export default function StudioApp() {
           videoAudioVolume={videoAudioVolume}
           videoAudioMuted={isMuted}
           includeWatermark={includeWatermark}
+          animation={animation}
           audioClips={audioClips}
           audioAssets={audioAssets}
           textClips={textClips}

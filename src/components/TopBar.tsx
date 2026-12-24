@@ -45,7 +45,7 @@ export default function TopBar({
               height={22}
               className="w-[22px] h-[22px] object-cover shrink-0 rounded-full"
             />
-            <span className="font-mono text-[12px] sm:text-[13px] font-semibold tracking-[0.06em] sm:tracking-[0.1em] text-[#ececef] whitespace-nowrap">
+            <span className="font-[family-name:var(--font-doto)] text-[14px] sm:text-[16px] font-bold tracking-[0.06em] uppercase text-[#ececef] whitespace-nowrap leading-none">
               GS Art
             </span>
           </div>

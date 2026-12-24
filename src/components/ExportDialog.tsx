@@ -2,9 +2,12 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, Download, FileText, Film, Image as ImageIcon, X } from "lucide-react";
+import { hasActiveAnimation, type AnimationSettings } from "@/engine/asciiAnimations";
+import { checkVideoFormatExportable, type FormatCheckResult } from "@/engine/capabilities";
 import { frameToPlainText } from "@/engine/asciiCore";
 import {
   copyFrameTextToClipboard,
+  exportAnimatedImageAsVideoLocally,
   exportAsciiVideoLocally,
   exportFrameAsPng,
   exportFrameAsTxt,
@@ -34,6 +37,7 @@ interface ExportDialogProps {
   videoAudioVolume: number;
   videoAudioMuted: boolean;
   includeWatermark: boolean;
+  animation: AnimationSettings;
   audioClips: AudioClip[];
   audioAssets: AudioAsset[];
   textClips: TextOverlayClip[];
@@ -55,13 +59,16 @@ export default function ExportDialog({
   videoAudioVolume,
   videoAudioMuted,
   includeWatermark,
+  animation,
   audioClips,
   audioAssets,
   textClips,
   onIncludeWatermarkChange,
   onClose,
 }: ExportDialogProps) {
-  const [tab, setTab] = useState<ExportTab>(media?.kind === "video" ? "video" : "png");
+  const animActive = hasActiveAnimation(animation);
+  const canExportVideo = media?.kind === "video" || animActive;
+  const [tab, setTab] = useState<ExportTab>(canExportVideo ? "video" : "png");
 
   // Image PNG options
   const [pngScale, setPngScale] = useState<1 | 2 | 4>(2);
@@ -109,6 +116,14 @@ export default function ExportDialog({
       capabilities.supportedVideoFormats[0] ??
       null,
     [capabilities.supportedVideoFormats, selectedFormatId]
+  );
+
+  const effectivePreserveAudio = media?.kind === "video" && preserveAudio;
+
+  // Run real pre-flight format verification whenever the selected format or audio toggle changes
+  const formatCheck: FormatCheckResult = useMemo(
+    () => checkVideoFormatExportable(selectedFormat, effectivePreserveAudio),
+    [selectedFormat, effectivePreserveAudio]
   );
 
   const previewText = useMemo(() => {
@@ -198,7 +213,7 @@ export default function ExportDialog({
   };
 
   const handleStartVideoExport = async () => {
-    if (!media || media.kind !== "video" || !selectedFormat) return;
+    if (!media || !selectedFormat || !formatCheck.exportable) return;
     setErrorMsg(null);
     setLastMessage(null);
     setResultBlob(null);
@@ -206,8 +221,6 @@ export default function ExportDialog({
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const start = useSegment ? segmentStart : 0;
-    const end = useSegment ? segmentEnd : (media.duration ?? 0);
     const bitrate =
       resolutionPreset === "1080p"
         ? 6_000_000
@@ -216,31 +229,57 @@ export default function ExportDialog({
           : 1_800_000;
 
     try {
-      const res = await exportAsciiVideoLocally(
-        media.objectUrl,
-        media.name,
-        {
-          format: selectedFormat,
-          startTime: start,
-          endTime: end,
-          targetWidth: targetVideoDims.width,
-          targetHeight: targetVideoDims.height,
-          fps: exportFps,
-          preserveAudio,
-          bitrateBps: bitrate,
-          settings,
-          qualityMode,
-          charAspect: measureCharAspect(),
-          videoAudioVolume,
-          videoAudioMuted,
-          includeWatermark,
-          audioClips,
-          audioAssets,
-          textClips,
-        },
-        controller.signal,
-        (prog) => setExportProgress(prog)
-      );
+      let res;
+      if (media.kind === "image") {
+        if (!currentFrame) {
+          throw new Error("No image frame is ready to export.");
+        }
+        res = await exportAnimatedImageAsVideoLocally(
+          currentFrame,
+          media.name,
+          {
+            format: selectedFormat,
+            targetWidth: targetVideoDims.width,
+            targetHeight: targetVideoDims.height,
+            fps: exportFps,
+            bitrateBps: bitrate,
+            charAspect: measureCharAspect(),
+            animation,
+            includeWatermark,
+          },
+          controller.signal,
+          (prog) => setExportProgress(prog)
+        );
+      } else {
+        const start = useSegment ? segmentStart : 0;
+        const end = useSegment ? segmentEnd : (media.duration ?? 0);
+        res = await exportAsciiVideoLocally(
+          media.objectUrl,
+          media.name,
+          {
+            format: selectedFormat,
+            startTime: start,
+            endTime: end,
+            targetWidth: targetVideoDims.width,
+            targetHeight: targetVideoDims.height,
+            fps: exportFps,
+            preserveAudio: effectivePreserveAudio,
+            bitrateBps: bitrate,
+            settings,
+            qualityMode,
+            charAspect: measureCharAspect(),
+            videoAudioVolume,
+            videoAudioMuted,
+            includeWatermark,
+            animation,
+            audioClips,
+            audioAssets,
+            textClips,
+          },
+          controller.signal,
+          (prog) => setExportProgress(prog)
+        );
+      }
 
       setResultBlob({
         blob: res.blob,
@@ -323,7 +362,7 @@ export default function ExportDialog({
             [
               { id: "png", label: "PNG Image", icon: ImageIcon, show: true },
               { id: "txt", label: "Plain Text", icon: FileText, show: true },
-              { id: "video", label: "Video", icon: Film, show: media.kind === "video" },
+              { id: "video", label: "Video", icon: Film, show: canExportVideo },
             ] as const
           )
             .filter((t) => t.show)
@@ -472,7 +511,7 @@ export default function ExportDialog({
             </>
           )}
 
-          {tab === "video" && media.kind === "video" && (
+          {tab === "video" && canExportVideo && (
             <>
               {!capabilities.mediaRecorder || !capabilities.canvasCaptureStream ? (
                 <div className="p-3.5 border border-[#4a2e2e] bg-[#1f1515] text-[12px] text-[#e0b4b4] leading-relaxed">
@@ -508,6 +547,26 @@ export default function ExportDialog({
                         MP4 encoding is not natively supported by MediaRecorder in this browser;
                         WebM is provided for reliable local export.
                       </p>
+                    )}
+                    {/* Live pre-flight format support & exportability readout */}
+                    {selectedFormat && (
+                      <div
+                        className={`mt-2 px-2.5 py-1.5 border rounded-[2px] flex items-center gap-1.5 text-[11px] ${
+                          formatCheck.exportable
+                            ? "border-[#2b4232] bg-[#131b15] text-[#9bd1aa]"
+                            : "border-[#522c2c] bg-[#1e1414] text-[#e3a8a8]"
+                        }`}
+                      >
+                        {formatCheck.exportable ? (
+                          <Check className="w-3.5 h-3.5 shrink-0 text-[#5ea372]" strokeWidth={2} />
+                        ) : (
+                          <AlertCircle
+                            className="w-3.5 h-3.5 shrink-0 text-[#d15858]"
+                            strokeWidth={1.75}
+                          />
+                        )}
+                        <span>{formatCheck.reason}</span>
+                      </div>
                     )}
                   </div>
 
@@ -569,43 +628,55 @@ export default function ExportDialog({
                       {settings.cols} cols · {settings.colorMode}
                     </span>
                     <span>
-                      {(useSegment ? segmentEnd - segmentStart : (media.duration ?? 0)).toFixed(1)}s
+                      {(media.kind === "video"
+                        ? useSegment
+                          ? segmentEnd - segmentStart
+                          : (media.duration ?? 0)
+                        : animation.holdDuration +
+                          (animation.intro !== "none" ? animation.introDuration : 0) +
+                          (animation.outro !== "none" ? animation.outroDuration : 0)
+                      ).toFixed(1)}
+                      s
                     </span>
                   </div>
 
-                  {/* Segment option */}
-                  <label className="flex items-center justify-between gap-2 text-[12px] text-[#c6c6ce] cursor-pointer min-h-[32px]">
-                    <span className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={useSegment}
-                        disabled={isExporting}
-                        onChange={(e) => setUseSegment(e.target.checked)}
-                        className="w-4 h-4 accent-[#d48f38] rounded-[1px]"
-                      />
-                      Export trimmed range only
-                    </span>
-                    <span className="font-mono text-[10px] text-[#7a7a85] tabular-nums">
-                      {formatTimecode(segmentStart)}–{formatTimecode(segmentEnd)}
-                    </span>
-                  </label>
+                  {/* Segment option (videos only) */}
+                  {media.kind === "video" && (
+                    <label className="flex items-center justify-between gap-2 text-[12px] text-[#c6c6ce] cursor-pointer min-h-[32px]">
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={useSegment}
+                          disabled={isExporting}
+                          onChange={(e) => setUseSegment(e.target.checked)}
+                          className="w-4 h-4 accent-[#d48f38] rounded-[1px]"
+                        />
+                        Export trimmed range only
+                      </span>
+                      <span className="font-mono text-[10px] text-[#7a7a85] tabular-nums">
+                        {formatTimecode(segmentStart)}–{formatTimecode(segmentEnd)}
+                      </span>
+                    </label>
+                  )}
 
-                  {/* Audio option */}
-                  <label className="flex items-center justify-between gap-2 text-[12px] text-[#c6c6ce] cursor-pointer min-h-[32px]">
-                    <span className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={preserveAudio}
-                        disabled={isExporting || !selectedFormat?.supportsAudio}
-                        onChange={(e) => setPreserveAudio(e.target.checked)}
-                        className="w-4 h-4 accent-[#d48f38] rounded-[1px]"
-                      />
-                      Preserve audio tracks
-                    </span>
-                    <span className="font-mono text-[10px] text-[#7a7a85]">
-                      {capabilities.webAudio ? "Web Audio API" : "Limited"}
-                    </span>
-                  </label>
+                  {/* Audio option (preserved normally even when inline animations are active) */}
+                  {media.kind === "video" && (
+                    <label className="flex items-center justify-between gap-2 text-[12px] text-[#c6c6ce] cursor-pointer min-h-[32px]">
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={effectivePreserveAudio}
+                          disabled={isExporting || !selectedFormat?.supportsAudio}
+                          onChange={(e) => setPreserveAudio(e.target.checked)}
+                          className="w-4 h-4 accent-[#d48f38] rounded-[1px]"
+                        />
+                        Preserve audio tracks
+                      </span>
+                      <span className="font-mono text-[10px] text-[#7a7a85]">
+                        {capabilities.webAudio ? "Web Audio API" : "Limited"}
+                      </span>
+                    </label>
+                  )}
 
                   {/* Watermark toggle */}
                   <label className="flex items-center justify-between gap-2 text-[12px] text-[#c6c6ce] cursor-pointer min-h-[32px]">
@@ -674,8 +745,8 @@ export default function ExportDialog({
                       <button
                         type="button"
                         onClick={handleStartVideoExport}
-                        disabled={!selectedFormat}
-                        className="w-full h-10 flex items-center justify-center gap-2 text-[12px] font-medium bg-[#d48f38] hover:bg-[#e4a14d] disabled:bg-[#26262c] disabled:text-[#6c6c77] text-[#111113] rounded-[2px] transition-colors"
+                        disabled={!selectedFormat || !formatCheck.exportable}
+                        className="w-full h-10 flex items-center justify-center gap-2 text-[12px] font-medium bg-[#d48f38] hover:bg-[#e4a14d] disabled:bg-[#26262c] disabled:text-[#6c6c77] text-[#111113] rounded-[2px] transition-colors cursor-pointer disabled:cursor-not-allowed"
                       >
                         <Download className="w-3.5 h-3.5" strokeWidth={2} />
                         Start local video export

@@ -1,7 +1,7 @@
 import { DEFAULT_SETTINGS } from "./presets";
 import type { AsciiSettings, QualityMode, RendererBackend, UserPreferences } from "./types";
 
-const PREFS_KEY = "glyph-ascii-studio-prefs-v1";
+const PREFS_KEY = "glyph-ascii-studio-prefs-v2";
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   qualityMode: "balanced",

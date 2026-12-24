@@ -163,6 +163,7 @@ export interface VideoExportOptions {
   videoAudioVolume?: number;
   videoAudioMuted?: boolean;
   includeWatermark?: boolean;
+  animation?: import("./asciiAnimations").AnimationSettings;
   audioClips?: import("./timelineTypes").AudioClip[];
   audioAssets?: import("./timelineTypes").AudioAsset[];
   textClips?: import("./timelineTypes").TextOverlayClip[];

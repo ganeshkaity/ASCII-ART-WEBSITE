@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, Maximize2, Minimize2, Upload } from "lucide-react";
 import { renderTextOverlaysOnCanvas } from "@/engine/textRenderer";
 import type { SelectedClipRef, TextOverlayClip } from "@/engine/timelineTypes";
+import AsciiHeroTitle from "./AsciiHeroTitle";
 import type {
   AsciiSettings,
   LoadedMedia,
@@ -343,26 +344,19 @@ export default function PreviewStage({
         className="relative flex-1 min-h-0 flex items-center justify-center p-2.5 sm:p-5 overflow-hidden studio-draft-grid"
       >
         {!media ? (
-          /* Refined minimal full-width empty workspace with clear drag-and-drop zone */
-          <div className="w-full max-w-[540px] px-6 sm:px-10 py-10 sm:py-12 text-center border border-dashed border-[#2c2c33] hover:border-[#3f3f48] bg-[#0f0f12]/70 rounded-[2px] transition-colors">
-            <div className="inline-flex items-center justify-center w-10 h-10 mb-5 border border-[#2c2c33] bg-[#141418] text-[#d48f38] rounded-[2px]">
-              <Upload className="w-4 h-4" strokeWidth={1.75} />
-            </div>
-
-            <h1 className="text-[18px] sm:text-[21px] font-medium tracking-[-0.015em] text-[#ececef]">
-              Open local {mode === "video" ? "Video/Images" : "Image/Videos"}
-            </h1>
-
-            <p className="mt-2 text-[13px] leading-relaxed text-[#8e8e98]">
-              Drag and drop an image or video anywhere here, or select from your device. Conversion,
-              playback, and export run locally in your browser with zero uploads.
+          /* Open, borderless editorial workspace with animated CMF hero title */
+          <div className="w-full max-w-[780px] px-5 py-8 text-center">
+            <AsciiHeroTitle />
+            <p className="mt-1 font-[family-name:var(--font-doto)] text-[12px] sm:text-[13px] font-medium tracking-[0.03em] leading-relaxed text-[#7c7c88] max-w-[460px] mx-auto">
+              Drag and drop anywhere on screen, or choose a file from your device. Processing stays
+              entirely local.
             </p>
 
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => onImportClick("image")}
-                className={`h-10 px-4 text-[12px] font-medium rounded-[2px] transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#ececef] ${
+                className={`h-10 px-5 font-[family-name:var(--font-doto)] text-[14px] font-semibold tracking-[0.05em] uppercase rounded-[2px] transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#ececef] ${
                   mode === "image"
                     ? "bg-[#d48f38] hover:bg-[#e4a14d] text-[#111113]"
                     : "bg-[#19191d] hover:bg-[#232329] text-[#d6d6dc] border border-[#2c2c33]"
@@ -373,7 +367,7 @@ export default function PreviewStage({
               <button
                 type="button"
                 onClick={() => onImportClick("video")}
-                className={`h-10 px-4 text-[12px] font-medium rounded-[2px] transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#ececef] ${
+                className={`h-10 px-5 font-[family-name:var(--font-doto)] text-[14px] font-semibold tracking-[0.05em] uppercase rounded-[2px] transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#ececef] ${
                   mode === "video"
                     ? "bg-[#d48f38] hover:bg-[#e4a14d] text-[#111113]"
                     : "bg-[#19191d] hover:bg-[#232329] text-[#d6d6dc] border border-[#2c2c33]"
@@ -383,7 +377,7 @@ export default function PreviewStage({
               </button>
             </div>
 
-            <div className="mt-7 pt-5 border-t border-[#1e1e23] flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 font-mono text-[10px] tracking-[0.04em] uppercase text-[#666670]">
+            <div className="mt-8 pt-5 border-t border-[#1e1e23] flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 font-[family-name:var(--font-doto)] text-[12px] font-medium tracking-[0.06em] uppercase text-[#767682]">
               <span>JPG · PNG · WebP · MP4 · WebM</span>
               <span>On-Device Only</span>
               <span>No Account</span>
@@ -509,18 +503,6 @@ export default function PreviewStage({
                   <span className="w-px h-3 bg-[#d48f38]" />
                 </div>
               </div>
-            )}
-
-            {/* Split mode corner labels matching left-to-right ASCII reveal */}
-            {viewMode === "split" && (
-              <>
-                <span className="absolute top-2 left-2 z-10 px-1.5 py-0.5 font-mono text-[10px] tracking-[0.06em] uppercase bg-[#0b0b0c]/82 text-[#d48f38] border border-[#2c2c33] pointer-events-none">
-                  ASCII
-                </span>
-                <span className="absolute top-2 right-2 z-10 px-1.5 py-0.5 font-mono text-[10px] tracking-[0.06em] uppercase bg-[#0b0b0c]/82 text-[#d6d6dc] border border-[#2c2c33] pointer-events-none">
-                  Original
-                </span>
-              </>
             )}
 
             {/* Subtle bottom-right Instagram watermark overlay on video */}

@@ -31,6 +31,7 @@
 @theme inline {
   --font-sans: var(--font-ibm-plex-sans), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-dot: var(--font-doto), var(--font-ibm-plex-mono), ui-monospace, monospace;
 }
 
 * {
@@ -201,4 +202,40 @@ input[type="color"].studio-color::-moz-color-swatch {
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
   background-color: #131316;
+}
+
+/* Smooth ambient specular light wave sweeping across the settled CMF hero title */
+@keyframes cmfLightSweep {
+  0% {
+    background-position: 200% 50%;
+  }
+  100% {
+    background-position: -100% 50%;
+  }
+}
+
+.hero-cmf-shimmer {
+  background-image: linear-gradient(
+    105deg,
+    #d8d8df 0%,
+    #d8d8df 38%,
+    #fff4df 48%,
+    #e4a14d 52%,
+    #fff4df 56%,
+    #d8d8df 66%,
+    #d8d8df 100%
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: cmfLightSweep 6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-cmf-shimmer {
+    background-image: none;
+    color: #ececef;
+    animation: none;
+  }
 }

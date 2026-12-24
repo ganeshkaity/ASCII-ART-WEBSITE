@@ -46,12 +46,12 @@ interface ControlPanelProps {
 type SectionKey = "presets" | "music" | "characters" | "image" | "framing" | "color";
 
 const SECTION_TABS: Array<{ id: SectionKey; label: string; shortLabel: string }> = [
-  { id: "presets", label: "Presets", shortLabel: "Presets" },
+  { id: "color", label: "Color", shortLabel: "Color" },
   { id: "music", label: "Music", shortLabel: "Music" },
   { id: "characters", label: "Characters", shortLabel: "Chars" },
   { id: "image", label: "Tone & Image", shortLabel: "Image" },
   { id: "framing", label: "Framing", shortLabel: "Frame" },
-  { id: "color", label: "Color", shortLabel: "Color" },
+  { id: "presets", label: "Presets", shortLabel: "Presets" },
 ];
 
 export default function ControlPanel({
@@ -765,12 +765,12 @@ export default function ControlPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto overscroll-contain">
-        {renderSection("presets", "Presets", renderPresets())}
+        {renderSection("color", "Color", renderColor())}
         {renderSection("music", "Music", renderMusic())}
         {renderSection("characters", "Characters", renderCharacters())}
         {renderSection("image", "Image & Tone", renderImage())}
         {renderSection("framing", "Framing & Crop", renderFraming())}
-        {renderSection("color", "Color", renderColor())}
+        {renderSection("presets", "Presets", renderPresets())}
       </div>
     </aside>
   );

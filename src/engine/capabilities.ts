@@ -154,10 +154,11 @@ export function detectBrowserCapabilities(forceRefresh = false): BrowserCapabili
     }
   }
 
-  // Prefer WebM VP9+Opus or MP4 AVC+AAC if natively supported; prefer audio-capable formats first
+  // Prefer MP4 (H.264 + AAC) when natively supported; fallback to MP4 default, WebM VP9+Opus, or first audio-capable format
   const preferred =
-    supportedVideoFormats.find((f) => f.id === "webm-vp9-opus") ??
     supportedVideoFormats.find((f) => f.id === "mp4-avc-aac") ??
+    supportedVideoFormats.find((f) => f.id === "mp4-generic") ??
+    supportedVideoFormats.find((f) => f.id === "webm-vp9-opus") ??
     supportedVideoFormats.find((f) => f.supportsAudio) ??
     supportedVideoFormats[0] ??
     null;

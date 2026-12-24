@@ -319,7 +319,9 @@ export default function PreviewStage({
   return (
     <div
       ref={stageRef}
-      className="relative h-[54dvh] sm:h-[60dvh] lg:h-auto lg:flex-1 min-w-0 min-h-[260px] flex flex-col bg-[#0b0b0c] overflow-hidden"
+      className={`relative min-w-0 min-h-[260px] flex flex-col bg-[#0b0b0c] overflow-hidden ${
+        media ? "h-[54dvh] sm:h-[60dvh] lg:h-auto lg:flex-1" : "flex-1"
+      }`}
     >
       {/* Drag-over feedback overlay */}
       {isDragOver && (
@@ -341,18 +343,18 @@ export default function PreviewStage({
         className="relative flex-1 min-h-0 flex items-center justify-center p-2.5 sm:p-5 overflow-hidden studio-draft-grid"
       >
         {!media ? (
-          /* Refined minimal empty workspace */
-          <div className="w-full max-w-[460px] px-4 py-8 text-center">
-            <div className="inline-flex items-center justify-center w-10 h-10 mb-5 border border-[#2c2c33] bg-[#121214] text-[#d48f38] rounded-[2px]">
+          /* Refined minimal full-width empty workspace with clear drag-and-drop zone */
+          <div className="w-full max-w-[540px] px-6 sm:px-10 py-10 sm:py-12 text-center border border-dashed border-[#2c2c33] hover:border-[#3f3f48] bg-[#0f0f12]/70 rounded-[2px] transition-colors">
+            <div className="inline-flex items-center justify-center w-10 h-10 mb-5 border border-[#2c2c33] bg-[#141418] text-[#d48f38] rounded-[2px]">
               <Upload className="w-4 h-4" strokeWidth={1.75} />
             </div>
 
-            <h1 className="text-[18px] sm:text-[20px] font-medium tracking-[-0.015em] text-[#ececef]">
+            <h1 className="text-[18px] sm:text-[21px] font-medium tracking-[-0.015em] text-[#ececef]">
               Open local {mode === "video" ? "Video/Images" : "Image/Videos"}
             </h1>
 
             <p className="mt-2 text-[13px] leading-relaxed text-[#8e8e98]">
-              Drop a file anywhere in the workspace or select from your device. Conversion,
+              Drag and drop an image or video anywhere here, or select from your device. Conversion,
               playback, and export run locally in your browser with zero uploads.
             </p>
 

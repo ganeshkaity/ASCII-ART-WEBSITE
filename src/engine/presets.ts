@@ -72,7 +72,7 @@ export const DEFAULT_SETTINGS: AsciiSettings = {
   cropMode: "fit",
   aspectLock: true,
 
-  colorMode: "monochrome",
+  colorMode: "grayscale",
   foregroundColor: "#e8e8ec",
   backgroundColor: "#0e0e0f",
   saturation: 110,

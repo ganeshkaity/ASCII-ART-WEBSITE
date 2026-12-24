@@ -1355,65 +1355,69 @@ export default function StudioApp() {
           )}
         </div>
 
-        {/* Desktop Adjustment Sidebar */}
-        <div className="hidden lg:flex lg:min-h-0">
-          <ControlPanel
-            settings={settings}
-            activePresetId={activePresetId}
-            hasVideo={media?.kind === "video"}
-            videoAudioVolume={videoAudioVolume}
-            videoAudioMuted={isMuted}
-            audioAssets={audioAssets}
-            audioClips={audioClips}
-            hasExtractedVideoAudio={audioClips.some((c) => c.isFromVideo)}
-            onVideoAudioVolumeChange={setVideoAudioVolume}
-            onToggleVideoAudioMute={() => setIsMuted((m) => !m)}
-            onUploadAudioClick={openAudioPicker}
-            onExtractVideoAudio={() => void handleExtractVideoAudio()}
-            onAddAssetToTimeline={handleAddAssetToTimeline}
-            onRemoveAudioAsset={handleRemoveAudioAsset}
-            onClipVolumeChange={(id, volume) => handleUpdateAudioClip(id, { volume })}
-            onClipMuteToggle={(id) => {
-              const target = audioClips.find((c) => c.id === id);
-              if (target) handleUpdateAudioClip(id, { muted: !target.muted });
-            }}
-            onChange={handleSettingsChange}
-            onApplyPreset={handleApplyPreset}
-            onResetAll={handleResetAll}
-            onResetFraming={handleResetFraming}
-          />
-        </div>
+        {/* Desktop Adjustment Sidebar (hidden until media is loaded) */}
+        {media && (
+          <div className="hidden lg:flex lg:min-h-0">
+            <ControlPanel
+              settings={settings}
+              activePresetId={activePresetId}
+              hasVideo={media.kind === "video"}
+              videoAudioVolume={videoAudioVolume}
+              videoAudioMuted={isMuted}
+              audioAssets={audioAssets}
+              audioClips={audioClips}
+              hasExtractedVideoAudio={audioClips.some((c) => c.isFromVideo)}
+              onVideoAudioVolumeChange={setVideoAudioVolume}
+              onToggleVideoAudioMute={() => setIsMuted((m) => !m)}
+              onUploadAudioClick={openAudioPicker}
+              onExtractVideoAudio={() => void handleExtractVideoAudio()}
+              onAddAssetToTimeline={handleAddAssetToTimeline}
+              onRemoveAudioAsset={handleRemoveAudioAsset}
+              onClipVolumeChange={(id, volume) => handleUpdateAudioClip(id, { volume })}
+              onClipMuteToggle={(id) => {
+                const target = audioClips.find((c) => c.id === id);
+                if (target) handleUpdateAudioClip(id, { muted: !target.muted });
+              }}
+              onChange={handleSettingsChange}
+              onApplyPreset={handleApplyPreset}
+              onResetAll={handleResetAll}
+              onResetFraming={handleResetFraming}
+            />
+          </div>
+        )}
 
-        {/* Mobile Adjustment Tabs */}
-        <div className="lg:hidden w-full">
-          <ControlPanel
-            isMobile
-            viewMode={viewMode}
-            settings={settings}
-            activePresetId={activePresetId}
-            hasVideo={media?.kind === "video"}
-            videoAudioVolume={videoAudioVolume}
-            videoAudioMuted={isMuted}
-            audioAssets={audioAssets}
-            audioClips={audioClips}
-            hasExtractedVideoAudio={audioClips.some((c) => c.isFromVideo)}
-            onVideoAudioVolumeChange={setVideoAudioVolume}
-            onToggleVideoAudioMute={() => setIsMuted((m) => !m)}
-            onUploadAudioClick={openAudioPicker}
-            onExtractVideoAudio={() => void handleExtractVideoAudio()}
-            onAddAssetToTimeline={handleAddAssetToTimeline}
-            onRemoveAudioAsset={handleRemoveAudioAsset}
-            onClipVolumeChange={(id, volume) => handleUpdateAudioClip(id, { volume })}
-            onClipMuteToggle={(id) => {
-              const target = audioClips.find((c) => c.id === id);
-              if (target) handleUpdateAudioClip(id, { muted: !target.muted });
-            }}
-            onChange={handleSettingsChange}
-            onApplyPreset={handleApplyPreset}
-            onResetAll={handleResetAll}
-            onResetFraming={handleResetFraming}
-          />
-        </div>
+        {/* Mobile Adjustment Tabs (hidden until media is loaded) */}
+        {media && (
+          <div className="lg:hidden w-full">
+            <ControlPanel
+              isMobile
+              viewMode={viewMode}
+              settings={settings}
+              activePresetId={activePresetId}
+              hasVideo={media.kind === "video"}
+              videoAudioVolume={videoAudioVolume}
+              videoAudioMuted={isMuted}
+              audioAssets={audioAssets}
+              audioClips={audioClips}
+              hasExtractedVideoAudio={audioClips.some((c) => c.isFromVideo)}
+              onVideoAudioVolumeChange={setVideoAudioVolume}
+              onToggleVideoAudioMute={() => setIsMuted((m) => !m)}
+              onUploadAudioClick={openAudioPicker}
+              onExtractVideoAudio={() => void handleExtractVideoAudio()}
+              onAddAssetToTimeline={handleAddAssetToTimeline}
+              onRemoveAudioAsset={handleRemoveAudioAsset}
+              onClipVolumeChange={(id, volume) => handleUpdateAudioClip(id, { volume })}
+              onClipMuteToggle={(id) => {
+                const target = audioClips.find((c) => c.id === id);
+                if (target) handleUpdateAudioClip(id, { muted: !target.muted });
+              }}
+              onChange={handleSettingsChange}
+              onApplyPreset={handleApplyPreset}
+              onResetAll={handleResetAll}
+              onResetFraming={handleResetFraming}
+            />
+          </div>
+        )}
       </main>
 
       {/* Subtle footer credit */}

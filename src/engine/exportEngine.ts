@@ -692,7 +692,8 @@ export async function exportAsciiVideoLocally(
 }
 
 /**
- * Exports a still ASCII image with selected Intro / Hold / Outro animation locally to a video file.
+ * Exports a still ASCII image with selected Intro / Hold / Outro animation, text overlays,
+ * watermark, and optional uploaded music tracks locally to a video file.
  */
 export async function exportAnimatedImageAsVideoLocally(
   baseFrame: AsciiFrameData,
@@ -706,6 +707,13 @@ export async function exportAnimatedImageAsVideoLocally(
     charAspect: number;
     animation: AnimationSettings;
     includeWatermark: boolean;
+    totalDurationSec?: number;
+    startTime?: number;
+    endTime?: number;
+    textClips?: VideoExportOptions["textClips"];
+    audioClips?: VideoExportOptions["audioClips"];
+    audioAssets?: VideoExportOptions["audioAssets"];
+    preserveAudio?: boolean;
   },
   signal: AbortSignal,
   onProgress: (progress: ExportProgress) => void
@@ -725,7 +733,7 @@ export async function exportAnimatedImageAsVideoLocally(
     throw new Error("This browser does not support canvas.captureStream() for video export.");
   }
 
-  const drawFrame = (f: AsciiFrameData) => {
+  const drawFrame = (f: AsciiFrameData, timeSec: number) => {
     renderAsciiToCanvas2D(exportCanvas, f, {
       targetWidth: outW,
       targetHeight: outH,
@@ -733,32 +741,112 @@ export async function exportAnimatedImageAsVideoLocally(
       transparentBackground: false,
       devicePixelRatio: 1,
     });
-    if (options.includeWatermark) {
-      const ctx = exportCanvas.getContext("2d");
-      if (ctx) renderWatermarkOnCanvas(ctx, outW, outH);
+    const ctx = exportCanvas.getContext("2d");
+    if (ctx) {
+      if (options.textClips && options.textClips.length > 0) {
+        renderTextOverlaysOnCanvas(ctx, outW, outH, options.textClips, timeSec, null);
+      }
+      if (options.includeWatermark) {
+        renderWatermarkOnCanvas(ctx, outW, outH);
+      }
     }
   };
 
   const introSec = options.animation.intro !== "none" ? options.animation.introDuration : 0;
-  const holdSec = options.animation.holdDuration;
   const outroSec = options.animation.outro !== "none" ? options.animation.outroDuration : 0;
-  const totalSec = Math.max(0.5, introSec + holdSec + outroSec);
+  const minAllowedDur = Math.max(5.0, introSec + outroSec);
+  const requestedTotal =
+    options.totalDurationSec !== undefined
+      ? Math.max(minAllowedDur, options.totalDurationSec)
+      : Math.max(minAllowedDur, introSec + options.animation.holdDuration + outroSec);
+  const holdSec = Math.max(0, requestedTotal - introSec - outroSec);
+  const fullDur = introSec + holdSec + outroSec;
+  const clipStart = Math.max(0, Math.min(fullDur - 0.1, options.startTime ?? 0));
+  const clipEnd = Math.max(clipStart + 0.1, Math.min(fullDur, options.endTime ?? fullDur));
+  const exportDuration = clipEnd - clipStart;
 
-  const initialFrame =
-    options.animation.intro !== "none"
-      ? applyAsciiAnimation(baseFrame, options.animation.intro, 0, 0)
-      : baseFrame;
-  drawFrame(initialFrame);
+  const sampleAt = (t: number): { frame: AsciiFrameData; label: string } => {
+    if (t < introSec && options.animation.intro !== "none") {
+      const p = Math.min(1, t / Math.max(0.05, introSec));
+      return {
+        frame: applyAsciiAnimation(baseFrame, options.animation.intro, p, t),
+        label: "Encoding intro animation",
+      };
+    }
+    if (t < introSec + holdSec) {
+      return { frame: baseFrame, label: "Holding ASCII frame" };
+    }
+    if (options.animation.outro !== "none") {
+      const p = Math.min(1, (t - introSec - holdSec) / Math.max(0.05, outroSec));
+      return {
+        frame: applyAsciiAnimation(baseFrame, options.animation.outro, 1 - p, t),
+        label: "Encoding outro animation",
+      };
+    }
+    return { frame: baseFrame, label: "Holding ASCII frame" };
+  };
 
-  const stream = exportCanvas.captureStream(options.fps);
+  drawFrame(sampleAt(clipStart).frame, clipStart);
+
+  const canvasStream = exportCanvas.captureStream(options.fps);
+  const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+
+  // Mix uploaded music clips if present and audio preservation is enabled
+  let audioCtx: AudioContext | null = null;
+  let audioDest: MediaStreamAudioDestinationNode | null = null;
+  const audioEntries: Array<{
+    clip: NonNullable<VideoExportOptions["audioClips"]>[number];
+    el: HTMLAudioElement;
+    source: MediaElementAudioSourceNode;
+    gain: GainNode;
+    duration: number;
+  }> = [];
+  let hasAudio = false;
+
+  const externalClips = (options.audioClips ?? []).filter((c) => !c.isFromVideo && !c.muted && c.volume > 0);
+  if (options.preserveAudio && options.format.supportsAudio && externalClips.length > 0) {
+    try {
+      const AudioCtxCtor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtxCtor) {
+        audioCtx = new AudioCtxCtor();
+        if (audioCtx.state === "suspended") await audioCtx.resume();
+        audioDest = audioCtx.createMediaStreamDestination();
+        const assetMap = new Map((options.audioAssets ?? []).map((a) => [a.id, a]));
+        for (const clip of externalClips) {
+          const asset = assetMap.get(clip.assetId);
+          if (!asset) continue;
+          const el = document.createElement("audio");
+          el.preload = "auto";
+          el.src = asset.objectUrl;
+          const source = audioCtx.createMediaElementSource(el);
+          const gain = audioCtx.createGain();
+          gain.gain.value = Math.max(0, Math.min(1.5, clip.volume));
+          source.connect(gain);
+          gain.connect(audioDest);
+          audioEntries.push({ clip, el, source, gain, duration: asset.duration });
+        }
+        const aTracks = audioDest.stream.getAudioTracks();
+        if (aTracks.length > 0) {
+          for (const t of aTracks) tracks.push(t);
+          hasAudio = true;
+        }
+      }
+    } catch {
+      // Proceed silently with video-only if audio graph fails
+    }
+  }
+
+  const combinedStream = new MediaStream(tracks);
   const recorderOptions: MediaRecorderOptions = { videoBitsPerSecond: options.bitrateBps };
   if (options.format.mimeType) recorderOptions.mimeType = options.format.mimeType;
 
   let recorder: MediaRecorder;
   try {
-    recorder = new MediaRecorder(stream, recorderOptions);
+    recorder = new MediaRecorder(combinedStream, recorderOptions);
   } catch {
-    recorder = new MediaRecorder(stream);
+    recorder = new MediaRecorder(combinedStream);
   }
 
   const chunks: BlobPart[] = [];
@@ -778,34 +866,40 @@ export async function exportAnimatedImageAsVideoLocally(
     while (true) {
       if (signal.aborted) throw new DOMException("Export cancelled", "AbortError");
       const elapsedSec = (performance.now() - encodeStart) / 1000;
-      if (elapsedSec >= totalSec) break;
+      if (elapsedSec >= exportDuration) break;
 
-      let frameToDraw: AsciiFrameData;
-      let stageLabel = "Holding ASCII frame";
-      if (elapsedSec < introSec && options.animation.intro !== "none") {
-        const t = Math.min(1, elapsedSec / introSec);
-        frameToDraw = applyAsciiAnimation(baseFrame, options.animation.intro, t, elapsedSec);
-        stageLabel = "Encoding intro animation";
-      } else if (elapsedSec < introSec + holdSec) {
-        frameToDraw = baseFrame;
-      } else if (options.animation.outro !== "none") {
-        const t = Math.min(1, (elapsedSec - introSec - holdSec) / Math.max(0.05, outroSec));
-        frameToDraw = applyAsciiAnimation(baseFrame, options.animation.outro, 1 - t, elapsedSec);
-        stageLabel = "Encoding outro animation";
-      } else {
-        frameToDraw = baseFrame;
+      const t = clipStart + elapsedSec;
+      for (const entry of audioEntries) {
+        const end = entry.clip.startTime + entry.clip.duration;
+        if (t >= entry.clip.startTime && t < end) {
+          const desired = Math.max(
+            0,
+            Math.min(entry.duration - 0.02, entry.clip.sourceOffset + (t - entry.clip.startTime))
+          );
+          if (Math.abs(entry.el.currentTime - desired) > 0.25) {
+            try {
+              entry.el.currentTime = desired;
+            } catch {
+              // Ignore seek while buffering
+            }
+          }
+          if (entry.el.paused) entry.el.play().catch(() => {});
+        } else if (!entry.el.paused) {
+          entry.el.pause();
+        }
       }
 
-      drawFrame(frameToDraw);
+      const { frame: frameToDraw, label } = sampleAt(t);
+      drawFrame(frameToDraw, t);
       framesProcessed += 1;
-      const pct = Math.min(96, Math.round((elapsedSec / totalSec) * 96));
+      const pct = Math.min(96, Math.round((elapsedSec / exportDuration) * 96));
       onProgress({
         stage: "encoding",
         percent: pct,
         elapsedMs: performance.now() - startWall,
-        estimatedRemainingMs: Math.max(0, (totalSec - elapsedSec) * 1000),
+        estimatedRemainingMs: Math.max(0, (exportDuration - elapsedSec) * 1000),
         framesProcessed,
-        message: `${stageLabel} (${pct}%)`,
+        message: `${label} (${pct}%)`,
       });
 
       await new Promise((r) => window.setTimeout(r, intervalMs));
@@ -840,7 +934,7 @@ export async function exportAnimatedImageAsVideoLocally(
       message: `Export complete (${filename})`,
     });
 
-    return { blob, filename, mimeType, hasAudio: false };
+    return { blob, filename, mimeType, hasAudio };
   } finally {
     if (recorder.state !== "inactive") {
       try {
@@ -849,7 +943,23 @@ export async function exportAnimatedImageAsVideoLocally(
         // Ignore
       }
     }
-    stream.getTracks().forEach((t) => t.stop());
+    for (const entry of audioEntries) {
+      try {
+        entry.el.pause();
+        entry.source.disconnect();
+        entry.gain.disconnect();
+        entry.el.removeAttribute("src");
+        entry.el.load();
+      } catch {
+        // Ignore
+      }
+    }
+    audioDest?.stream.getTracks().forEach((t) => t.stop());
+    if (audioCtx && audioCtx.state !== "closed") {
+      audioCtx.close().catch(() => {});
+    }
+    canvasStream.getTracks().forEach((t) => t.stop());
+    combinedStream.getTracks().forEach((t) => t.stop());
     exportCanvas.width = 0;
     exportCanvas.height = 0;
   }

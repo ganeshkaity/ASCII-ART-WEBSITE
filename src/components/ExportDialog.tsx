@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, Download, FileText, Film, Image as ImageIcon, X } from "lucide-react";
-import { hasActiveAnimation, type AnimationSettings } from "@/engine/asciiAnimations";
+import { type AnimationSettings } from "@/engine/asciiAnimations";
 import { checkVideoFormatExportable, type FormatCheckResult } from "@/engine/capabilities";
 import { frameToPlainText } from "@/engine/asciiCore";
 import {
@@ -66,9 +66,8 @@ export default function ExportDialog({
   onIncludeWatermarkChange,
   onClose,
 }: ExportDialogProps) {
-  const animActive = hasActiveAnimation(animation);
-  const canExportVideo = media?.kind === "video" || animActive;
-  const [tab, setTab] = useState<ExportTab>(canExportVideo ? "video" : "png");
+  const canExportVideo = true;
+  const [tab, setTab] = useState<ExportTab>("video");
 
   // Image PNG options
   const [pngScale, setPngScale] = useState<1 | 2 | 4>(2);
@@ -90,6 +89,21 @@ export default function ExportDialog({
   const [exportFps, setExportFps] = useState<number>(30);
   const [useSegment, setUseSegment] = useState(false);
   const [preserveAudio, setPreserveAudio] = useState(true);
+
+  const introDur = animation.intro !== "none" ? animation.introDuration : 0;
+  const outroDur = animation.outro !== "none" ? animation.outroDuration : 0;
+  const animTotalDur = introDur + outroDur;
+  const minImageVideoDuration = Math.max(5, Math.ceil(animTotalDur * 10) / 10);
+  const [imageVideoDurationInput, setImageVideoDurationInput] = useState<string>(() =>
+    String(Math.max(minImageVideoDuration, Math.round((animTotalDur + animation.holdDuration) * 10) / 10))
+  );
+  const parsedImageVideoDuration = Number(imageVideoDurationInput);
+  const isImageDurationValid =
+    media?.kind !== "image" ||
+    (Number.isFinite(parsedImageVideoDuration) &&
+      parsedImageVideoDuration >= minImageVideoDuration &&
+      parsedImageVideoDuration <= 300);
+
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [resultBlob, setResultBlob] = useState<{
     blob: Blob;
@@ -118,7 +132,9 @@ export default function ExportDialog({
     [capabilities.supportedVideoFormats, selectedFormatId]
   );
 
-  const effectivePreserveAudio = media?.kind === "video" && preserveAudio;
+  const hasUploadedAudio = audioClips.some((c) => !c.isFromVideo && !c.muted && c.volume > 0);
+  const effectivePreserveAudio =
+    media?.kind === "video" ? preserveAudio : hasUploadedAudio && preserveAudio;
 
   // Run real pre-flight format verification whenever the selected format or audio toggle changes
   const formatCheck: FormatCheckResult = useMemo(
@@ -213,7 +229,7 @@ export default function ExportDialog({
   };
 
   const handleStartVideoExport = async () => {
-    if (!media || !selectedFormat || !formatCheck.exportable) return;
+    if (!media || !selectedFormat || !formatCheck.exportable || !isImageDurationValid) return;
     setErrorMsg(null);
     setLastMessage(null);
     setResultBlob(null);
@@ -246,6 +262,13 @@ export default function ExportDialog({
             charAspect: measureCharAspect(),
             animation,
             includeWatermark,
+            totalDurationSec: parsedImageVideoDuration,
+            startTime: useSegment ? segmentStart : 0,
+            endTime: useSegment ? segmentEnd : undefined,
+            textClips,
+            audioClips,
+            audioAssets,
+            preserveAudio: effectivePreserveAudio,
           },
           controller.signal,
           (prog) => setExportProgress(prog)
@@ -619,6 +642,51 @@ export default function ExportDialog({
                     </div>
                   </div>
 
+                  {/* Image video duration input (minimum 5s and never less than intro + outro) */}
+                  {media.kind === "image" && (
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label
+                          htmlFor="export-img-duration"
+                          className="text-[11px] text-[#b4b4bd]"
+                        >
+                          Video duration (seconds)
+                        </label>
+                        <span className="font-mono text-[10px] text-[#7a7a85] tabular-nums">
+                          Min {minImageVideoDuration.toFixed(1)}s
+                          {animTotalDur > 0 ? ` (intro+outro: ${animTotalDur.toFixed(1)}s)` : ""}
+                        </span>
+                      </div>
+                      <input
+                        id="export-img-duration"
+                        type="number"
+                        step="0.5"
+                        min={minImageVideoDuration}
+                        max={300}
+                        disabled={isExporting}
+                        value={imageVideoDurationInput}
+                        onChange={(e) => setImageVideoDurationInput(e.target.value)}
+                        onBlur={() => {
+                          if (!Number.isFinite(parsedImageVideoDuration) || parsedImageVideoDuration < minImageVideoDuration) {
+                            setImageVideoDurationInput(minImageVideoDuration.toFixed(1));
+                          } else if (parsedImageVideoDuration > 300) {
+                            setImageVideoDurationInput("300");
+                          }
+                        }}
+                        className={`w-full h-9 px-2.5 font-mono text-[12px] bg-[#1a1a1e] text-[#ececef] border rounded-[2px] focus:outline-none ${
+                          isImageDurationValid
+                            ? "border-[#2c2c33] focus:border-[#d48f38]"
+                            : "border-[#d15858] focus:border-[#d15858]"
+                        }`}
+                      />
+                      {!isImageDurationValid && (
+                        <p className="mt-1 text-[10px] text-[#e3a8a8]">
+                          Duration must be at least {minImageVideoDuration.toFixed(1)}s (minimum 5s and not less than intro + outro animation time).
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* Summary spec line */}
                   <div className="py-2 border-y border-[#232328] flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[#8e8e98] tabular-nums">
                     <span>
@@ -632,15 +700,15 @@ export default function ExportDialog({
                         ? useSegment
                           ? segmentEnd - segmentStart
                           : (media.duration ?? 0)
-                        : animation.holdDuration +
-                          (animation.intro !== "none" ? animation.introDuration : 0) +
-                          (animation.outro !== "none" ? animation.outroDuration : 0)
+                        : isImageDurationValid
+                          ? parsedImageVideoDuration
+                          : minImageVideoDuration
                       ).toFixed(1)}
                       s
                     </span>
                   </div>
 
-                  {/* Segment option (videos only) */}
+                  {/* Segment option (videos only; images use explicit Video duration above) */}
                   {media.kind === "video" && (
                     <label className="flex items-center justify-between gap-2 text-[12px] text-[#c6c6ce] cursor-pointer min-h-[32px]">
                       <span className="flex items-center gap-2">
@@ -659,8 +727,8 @@ export default function ExportDialog({
                     </label>
                   )}
 
-                  {/* Audio option (preserved normally even when inline animations are active) */}
-                  {media.kind === "video" && (
+                  {/* Audio option (videos or images with uploaded music clips) */}
+                  {(media.kind === "video" || hasUploadedAudio) && (
                     <label className="flex items-center justify-between gap-2 text-[12px] text-[#c6c6ce] cursor-pointer min-h-[32px]">
                       <span className="flex items-center gap-2">
                         <input
@@ -745,7 +813,7 @@ export default function ExportDialog({
                       <button
                         type="button"
                         onClick={handleStartVideoExport}
-                        disabled={!selectedFormat || !formatCheck.exportable}
+                        disabled={!selectedFormat || !formatCheck.exportable || !isImageDurationValid}
                         className="w-full h-10 flex items-center justify-center gap-2 text-[12px] font-medium bg-[#d48f38] hover:bg-[#e4a14d] disabled:bg-[#26262c] disabled:text-[#6c6c77] text-[#111113] rounded-[2px] transition-colors cursor-pointer disabled:cursor-not-allowed"
                       >
                         <Download className="w-3.5 h-3.5" strokeWidth={2} />

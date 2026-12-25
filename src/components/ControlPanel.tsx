@@ -736,7 +736,7 @@ export default function ControlPanel({
             <p className="text-[10px] leading-relaxed font-mono text-[#d48f38]/90">
               {hasVideo
                 ? "Plays inside video duration — audio stays synced and preserved."
-                : "Image can now be exported as a local video from Export → Video."}
+                : "Plays on timeline — ready to export via Export → Video."}
             </p>
           )}
         </div>

@@ -202,10 +202,10 @@ export default function PreviewStage({
     };
   }, [splitRevealKey]);
 
-  // Draw active text overlays on top of ASCII preview when in Edit or ASCII video mode
+  // Draw active text overlays on top of ASCII preview when in Edit, ASCII, or Split mode (images & videos)
   useEffect(() => {
     const canvas = overlayCanvasRef.current;
-    if (!canvas || !media || media.kind !== "video") return;
+    if (!canvas || !media) return;
     const box = frameBoxRef.current?.getBoundingClientRect();
     const w = Math.max(1, Math.round(box?.width ?? 640));
     const h = Math.max(1, Math.round(box?.height ?? 360));
@@ -453,13 +453,11 @@ export default function PreviewStage({
               />
             </div>
 
-            {/* Live Text Overlay Layer (composited in Edit & ASCII video modes) */}
-            {media.kind === "video" && (
-              <canvas
-                ref={overlayCanvasRef}
-                className="absolute inset-0 w-full h-full pointer-events-none z-10"
-              />
-            )}
+            {/* Live Text Overlay Layer (composited on images and videos) */}
+            <canvas
+              ref={overlayCanvasRef}
+              className="absolute inset-0 w-full h-full pointer-events-none z-10"
+            />
 
             {/* Movable Split Comparison Divider */}
             {viewMode === "split" && (
@@ -505,8 +503,8 @@ export default function PreviewStage({
               </div>
             )}
 
-            {/* Subtle bottom-right Instagram watermark overlay on video */}
-            {media.kind === "video" && showWatermark && (
+            {/* Subtle bottom-right Instagram watermark overlay */}
+            {showWatermark && (
               <div
                 aria-hidden="true"
                 className="absolute bottom-1 right-1 z-10 px-1.5 py-0.5 bg-[#0b0b0c]/30 flex items-center gap-1 text-[#ececef]/55 pointer-events-none select-none"
@@ -566,9 +564,7 @@ export default function PreviewStage({
               { id: "ascii", label: "ASCII" },
               { id: "original", label: "Original" },
               { id: "split", label: "Split" },
-              ...(media?.kind === "video" || mode === "video"
-                ? [{ id: "edit" as ViewMode, label: "Edit" }]
-                : []),
+              { id: "edit", label: "Edit" },
             ] as Array<{ id: ViewMode; label: string }>
           ).map((tab) => {
             const active = viewMode === tab.id;
@@ -610,7 +606,7 @@ export default function PreviewStage({
             )}
             <span className="text-[#34343b]">|</span>
             <span>{(stats.processMs + stats.renderMs).toFixed(1)} ms</span>
-            {media.kind === "video" && stats.fps > 0 && (
+            {stats.fps > 0 && (
               <>
                 <span className="text-[#34343b]">|</span>
                 <span>{Math.round(stats.fps)} fps</span>

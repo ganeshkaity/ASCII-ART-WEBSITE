@@ -153,6 +153,8 @@ export default function StudioApp() {
   const animationRef = useRef<AnimationSettings>(animation);
   const lastFrameRef = useRef<AsciiFrameData | null>(null);
   const currentMediaUrlRef = useRef<string | null>(null);
+  const currentTimeRef = useRef<number>(0);
+  const imagePlayRafRef = useRef<number>(0);
 
   const settingsRef = useRef<AsciiSettings>(settings);
   const qualityRef = useRef<QualityMode>(qualityMode);
@@ -179,6 +181,10 @@ export default function StudioApp() {
     if (animPreviewRafRef.current) {
       cancelAnimationFrame(animPreviewRafRef.current);
       animPreviewRafRef.current = 0;
+    }
+    if (imagePlayRafRef.current) {
+      cancelAnimationFrame(imagePlayRafRef.current);
+      imagePlayRafRef.current = 0;
     }
   }, []);
 
@@ -348,6 +354,111 @@ export default function StudioApp() {
     },
     [resolveBackend]
   );
+
+  // Computes virtual timeline duration for animated images (Intro + Hold + Outro)
+  const getImageTimelineDuration = useCallback((anim: AnimationSettings) => {
+    const introSec = anim.intro !== "none" ? anim.introDuration : 0;
+    const outroSec = anim.outro !== "none" ? anim.outroDuration : 0;
+    return Math.max(1.0, introSec + anim.holdDuration + outroSec);
+  }, []);
+
+  // Renders the exact animated image frame at a given timeline timestamp
+  const renderImageFrameAtTime = useCallback(
+    (timeSec: number) => {
+      const base = lastFrameRef.current;
+      if (!base) return;
+      const anim = animationRef.current;
+      const introSec = anim.intro !== "none" ? anim.introDuration : 0;
+      const holdSec = anim.holdDuration;
+      const outroSec = anim.outro !== "none" ? anim.outroDuration : 0;
+
+      let frameToDraw: AsciiFrameData = base;
+      if (timeSec < introSec && anim.intro !== "none") {
+        const p = Math.min(1, timeSec / Math.max(0.05, introSec));
+        frameToDraw = applyAsciiAnimation(base, anim.intro, p, timeSec);
+      } else if (timeSec < introSec + holdSec) {
+        frameToDraw = base;
+      } else if (anim.outro !== "none") {
+        const p = Math.min(1, (timeSec - introSec - holdSec) / Math.max(0.05, outroSec));
+        frameToDraw = applyAsciiAnimation(base, anim.outro, 1 - p, timeSec);
+      }
+      paintFrame(frameToDraw);
+    },
+    [paintFrame]
+  );
+
+  // Keeps virtual image duration synced whenever animation settings change while an image is loaded
+  useEffect(() => {
+    if (!media || media.kind !== "image") return;
+    const nextDur = getImageTimelineDuration(animation);
+    queueMicrotask(() => {
+      setDuration(nextDur);
+      setSegmentEnd((prev) => (prev <= 0 || Math.abs(prev - duration) < 0.05 || prev > nextDur ? nextDur : prev));
+      setCurrentTime((prev) => Math.min(prev, nextDur));
+    });
+  }, [media, animation, getImageTimelineDuration, duration]);
+
+  // Smooth playback loop for animated images (plays Intro -> Hold -> Outro with synced audio clips)
+  useEffect(() => {
+    if (!media || media.kind !== "image" || !isPlaying) return;
+
+    const totalDur = getImageTimelineDuration(animationRef.current);
+    let lastTs = performance.now();
+    let localTime = currentTimeRef.current >= totalDur - 0.05 ? 0 : currentTimeRef.current;
+    currentTimeRef.current = localTime;
+    fpsTimestampsRef.current = [];
+    let cancelled = false;
+
+    const tick = (now: number) => {
+      if (cancelled) return;
+      const dt = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+      localTime += dt * playbackRate;
+
+      if (localTime >= totalDur) {
+        localTime = totalDur;
+        currentTimeRef.current = totalDur;
+        renderImageFrameAtTime(totalDur);
+        setCurrentTime(totalDur);
+        audioPlayerRef.current?.pauseAll();
+        setIsPlaying(false);
+        imagePlayRafRef.current = 0;
+        return;
+      }
+
+      currentTimeRef.current = localTime;
+      renderImageFrameAtTime(localTime);
+      audioPlayerRef.current?.sync(
+        audioClipsRef.current,
+        audioAssetsRef.current,
+        localTime,
+        true,
+        playbackRate
+      );
+
+      // Update playhead & FPS readout throttled
+      fpsTimestampsRef.current.push(now);
+      const cutoff = now - 1000;
+      while (fpsTimestampsRef.current.length > 0 && fpsTimestampsRef.current[0]! < cutoff) {
+        fpsTimestampsRef.current.shift();
+      }
+      if (now - lastTimePushRef.current >= 70) {
+        lastTimePushRef.current = now;
+        setCurrentTime(localTime);
+      }
+
+      imagePlayRafRef.current = requestAnimationFrame(tick);
+    };
+
+    imagePlayRafRef.current = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      if (imagePlayRafRef.current) {
+        cancelAnimationFrame(imagePlayRafRef.current);
+        imagePlayRafRef.current = 0;
+      }
+    };
+  }, [media, isPlaying, playbackRate, getImageTimelineDuration, renderImageFrameAtTime]);
 
   // Plays live animation preview directly on canvas:
   // - "intro": plays ONLY the intro animation (0 -> 1)
@@ -531,6 +642,14 @@ export default function StudioApp() {
         if (!frame) return;
 
         lastFrameRef.current = frame;
+
+        // Auto-start animated timeline playback once per newly loaded image
+        if (currentMedia.kind === "image" && autoPlayOnLoadRef.current) {
+          autoPlayOnLoadRef.current = false;
+          currentTimeRef.current = 0;
+          setCurrentTime(0);
+          setIsPlaying(true);
+        }
 
         // Apply inline timeline Intro/Outro animation directly on live video frames
         let frameToPaint = frame;
@@ -872,8 +991,14 @@ export default function StudioApp() {
           setSegmentStart(0);
           setSegmentEnd(loaded.duration ?? 0);
         } else {
-          autoPlayOnLoadRef.current = false;
+          autoPlayOnLoadRef.current = true;
           setViewMode("ascii");
+          const imgDur = getImageTimelineDuration(animationRef.current);
+          currentTimeRef.current = 0;
+          setCurrentTime(0);
+          setDuration(imgDur);
+          setSegmentStart(0);
+          setSegmentEnd(imgDur);
         }
 
         // Trigger initial frame conversion once element mounts
@@ -899,7 +1024,7 @@ export default function StudioApp() {
         if (gen === imageLoadGenRef.current) setIsProcessing(false);
       }
     },
-    [releaseCurrentMedia, renderSourceFrame]
+    [releaseCurrentMedia, renderSourceFrame, getImageTimelineDuration]
   );
 
   // Image onload hook via ref callback effect
@@ -989,6 +1114,22 @@ export default function StudioApp() {
   }, []);
 
   const handleTogglePlay = useCallback(() => {
+    if (mediaRef.current?.kind === "image") {
+      stopAnimationPreview();
+      if (isPlayingRef.current) {
+        audioPlayerRef.current?.pauseAll();
+        setIsPlaying(false);
+      } else {
+        const totalDur = getImageTimelineDuration(animationRef.current);
+        if (currentTimeRef.current >= totalDur - 0.05) {
+          currentTimeRef.current = 0;
+          setCurrentTime(0);
+        }
+        setIsPlaying(true);
+      }
+      return;
+    }
+
     const video = sourceVideoRef.current;
     if (!video) return;
     if (video.paused || video.ended) {
@@ -1004,24 +1145,56 @@ export default function StudioApp() {
     } else {
       video.pause();
     }
-  }, []);
+  }, [getImageTimelineDuration, stopAnimationPreview]);
 
   const handleReplay = useCallback(() => {
+    if (mediaRef.current?.kind === "image") {
+      stopAnimationPreview();
+      currentTimeRef.current = 0;
+      setCurrentTime(0);
+      renderImageFrameAtTime(0);
+      setIsPlaying(true);
+      return;
+    }
+
     const video = sourceVideoRef.current;
     if (!video) return;
     video.currentTime = 0;
     video.play().catch(() => {});
-  }, []);
+  }, [renderImageFrameAtTime, stopAnimationPreview]);
 
   const handleSeek = useCallback((time: number) => {
+    if (mediaRef.current?.kind === "image") {
+      const totalDur = getImageTimelineDuration(animationRef.current);
+      const clamped = Math.max(0, Math.min(totalDur, time));
+      currentTimeRef.current = clamped;
+      setCurrentTime(clamped);
+      renderImageFrameAtTime(clamped);
+      return;
+    }
+
     const video = sourceVideoRef.current;
     if (!video) return;
     const clamped = Math.max(0, Math.min(video.duration || 0, time));
     video.currentTime = clamped;
     setCurrentTime(clamped);
-  }, []);
+  }, [getImageTimelineDuration, renderImageFrameAtTime]);
 
   const handleStepFrame = useCallback((deltaFrames: number) => {
+    if (mediaRef.current?.kind === "image") {
+      if (isPlayingRef.current) {
+        audioPlayerRef.current?.pauseAll();
+        setIsPlaying(false);
+      }
+      const totalDur = getImageTimelineDuration(animationRef.current);
+      const stepSec = 1 / 30;
+      const next = Math.max(0, Math.min(totalDur, currentTimeRef.current + deltaFrames * stepSec));
+      currentTimeRef.current = next;
+      setCurrentTime(next);
+      renderImageFrameAtTime(next);
+      return;
+    }
+
     const video = sourceVideoRef.current;
     if (!video) return;
     if (!video.paused) video.pause();
@@ -1029,7 +1202,7 @@ export default function StudioApp() {
     const next = Math.max(0, Math.min(video.duration || 0, video.currentTime + deltaFrames * stepSec));
     video.currentTime = next;
     setCurrentTime(next);
-  }, []);
+  }, [getImageTimelineDuration, renderImageFrameAtTime]);
 
   // Audio & Timeline editing handlers (all 100% on-device)
   const openAudioPicker = useCallback(() => {
@@ -1320,7 +1493,7 @@ export default function StudioApp() {
 
       if (inInput || exportOpen || settingsOpen) return;
 
-      if (e.code === "Space" && mediaRef.current?.kind === "video") {
+      if (e.code === "Space" && mediaRef.current) {
         e.preventDefault();
         handleTogglePlay();
       } else if (e.key.toLowerCase() === "m" && mediaRef.current?.kind === "video") {
@@ -1467,7 +1640,7 @@ export default function StudioApp() {
             activeCanvasIsGL={activeBackend === "webgl2"}
           />
 
-          {media?.kind === "video" && viewMode === "edit" && (
+          {media && viewMode === "edit" && (
             <EditTimeline
               videoName={media.name}
               currentTime={currentTime}
@@ -1479,7 +1652,9 @@ export default function StudioApp() {
               audioClips={audioClips}
               textClips={textClips}
               selectedClip={selectedClip}
-              hasExtractedVideoAudio={audioClips.some((c) => c.isFromVideo)}
+              hasExtractedVideoAudio={
+                media.kind !== "video" || audioClips.some((c) => c.isFromVideo)
+              }
               showWatermark={includeWatermark}
               onTogglePlay={handleTogglePlay}
               onStepFrame={handleStepFrame}
@@ -1502,7 +1677,7 @@ export default function StudioApp() {
             />
           )}
 
-          {media?.kind === "video" && viewMode !== "edit" && (
+          {media && viewMode !== "edit" && (
             <VideoTimeline
               currentTime={currentTime}
               duration={duration}
